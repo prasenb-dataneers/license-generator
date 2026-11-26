@@ -9,6 +9,7 @@ venv/
 # Secrets & Keys
 .env
 .env.*
+!.env.example
 *.key
 *.pem
 

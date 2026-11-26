@@ -21,6 +21,7 @@ Examples:
     python3 license_tool.py --fingerprint 6ed51bc4...ae2c --days 365
 """
 import os
+import re
 import sys
 import json
 import base64
@@ -28,6 +29,8 @@ import argparse
 import datetime
 
 import nacl.signing
+
+_SHA256_HEX_RE = re.compile(r"^[0-9a-f]{64}$")
 
 # !!! INSECURE DEFAULT !!!
 # This is the well-known RFC 8032 Ed25519 TEST private key. It is public, so any
@@ -46,8 +49,9 @@ DEFAULT_FINGERPRINT = "6ed51bc44dfc5a256a67a3466ccf75dd74ee773d5bb70f080d658d8af
 def load_signing_key(private_key_file=None):
     """Return (SigningKey, is_insecure_test_key)."""
     hex_key = None
-    if private_key_file:
-        with open(private_key_file) as f:
+    key_file = private_key_file or os.environ.get("LICENSE_PRIVATE_KEY_FILE")
+    if key_file:
+        with open(key_file) as f:
             hex_key = f.read().strip()
     elif os.environ.get("LICENSE_PRIVATE_KEY_HEX"):
         hex_key = os.environ["LICENSE_PRIVATE_KEY_HEX"].strip()
@@ -55,6 +59,16 @@ def load_signing_key(private_key_file=None):
     if hex_key:
         return nacl.signing.SigningKey(bytes.fromhex(hex_key)), False
     return nacl.signing.SigningKey(bytes.fromhex(_RFC_TEST_PRIVATE_KEY_HEX)), True
+
+
+def normalize_fingerprint(fingerprint: str) -> str:
+    """Trim, lowercase, and validate a 64-char SHA-256 hex fingerprint."""
+    normalized = (fingerprint or "").strip().lower()
+    if not _SHA256_HEX_RE.match(normalized):
+        raise ValueError(
+            "Fingerprint must be a 64-character SHA-256 hex string (0-9, a-f)."
+        )
+    return normalized
 
 
 def resolve_expiry(expires, days):
@@ -69,7 +83,13 @@ def resolve_expiry(expires, days):
             + datetime.timedelta(days=n)).replace(microsecond=0)
 
 
-def create_license(holder, fingerprint, expires_dt, output_file, signing_key):
+def build_license_data(
+    holder: str,
+    fingerprint: str,
+    expires_dt: datetime.datetime,
+    signing_key: nacl.signing.SigningKey,
+) -> tuple[dict[str, str], str]:
+    """Build and sign the license payload, returning (license_dict, payload_str)."""
     expires = expires_dt.isoformat()
     payload = f"{holder}|{fingerprint}|{expires}"
     signature = signing_key.sign(payload.encode()).signature
@@ -80,12 +100,17 @@ def create_license(holder, fingerprint, expires_dt, output_file, signing_key):
         "expires": expires,
         "signature": base64.b64encode(signature).decode(),
     }
+    return license_data, payload
+
+
+def create_license(holder, fingerprint, expires_dt, output_file, signing_key):
+    license_data, payload = build_license_data(holder, fingerprint, expires_dt, signing_key)
     with open(output_file, "w") as f:
         json.dump(license_data, f, indent=2)
 
     print("Signing payload :", payload)
     print("Public key hex  :", signing_key.verify_key.encode().hex())
-    print(f"License written to {output_file} (expires {expires})")
+    print(f"License written to {output_file} (expires {license_data['expires']})")
 
 
 def main():
