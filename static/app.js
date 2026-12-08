@@ -2,8 +2,19 @@
   const SHA256_RE = /^[0-9a-f]{64}$/;
 
   const el = {
+    keyDot: document.getElementById("keyDot"),
+    keyModeText: document.getElementById("keyModeText"),
     publicKeyHex: document.getElementById("publicKeyHex"),
     testKeyBanner: document.getElementById("testKeyBanner"),
+    ledgerStatCard: document.getElementById("ledgerStatCard"),
+    ledgerCount: document.getElementById("ledgerCount"),
+    lastIssuedCard: document.getElementById("lastIssuedCard"),
+    lastIssuedName: document.getElementById("lastIssuedName"),
+    reopenDrawerBtn: document.getElementById("reopenDrawerBtn"),
+    openDrawerBtn: document.getElementById("openDrawerBtn"),
+    closeDrawerBtn: document.getElementById("closeDrawerBtn"),
+    drawerBackdrop: document.getElementById("drawerBackdrop"),
+    drawerTitle: document.getElementById("drawerTitle"),
     form: document.getElementById("licenseForm"),
     holder: document.getElementById("holder"),
     fingerprint: document.getElementById("fingerprint"),
@@ -15,7 +26,7 @@
     expires: document.getElementById("expires"),
     formError: document.getElementById("formError"),
     submitBtn: document.getElementById("submitBtn"),
-    resultCard: document.getElementById("resultCard"),
+    resultSection: document.getElementById("resultSection"),
     resultFilename: document.getElementById("resultFilename"),
     resHolder: document.getElementById("resHolder"),
     resExpires: document.getElementById("resExpires"),
@@ -24,6 +35,7 @@
     downloadBtn: document.getElementById("downloadBtn"),
     copyBtn: document.getElementById("copyBtn"),
     historySection: document.getElementById("historySection"),
+    statelessNotice: document.getElementById("statelessNotice"),
     searchInput: document.getElementById("searchInput"),
     historyBody: document.getElementById("historyBody"),
     historyEmpty: document.getElementById("historyEmpty"),
@@ -80,6 +92,18 @@
     el.formError.classList.remove("hidden");
   }
 
+  function openDrawer(mode = "issue") {
+    el.drawerTitle.textContent = mode === "inspect" ? "Inspect .lic artifact" : "Issue new .lic";
+    el.drawerBackdrop.classList.remove("hidden");
+    if (mode === "issue") {
+      el.holder.focus();
+    }
+  }
+
+  function closeDrawer() {
+    el.drawerBackdrop.classList.add("hidden");
+  }
+
   function triggerDownload(filename, licenseObj) {
     const blob = new Blob([JSON.stringify(licenseObj, null, 2)], {
       type: "application/json",
@@ -96,9 +120,34 @@
 
   async function copyJson(licenseObj, buttonEl) {
     const text = JSON.stringify(licenseObj, null, 2);
-    await navigator.clipboard.writeText(text);
+    let ok = false;
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        ok = true;
+      } catch (_) {
+        ok = false;
+      }
+    }
+    if (!ok) {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.position = "fixed";
+      ta.style.top = "-9999px";
+      ta.style.left = "-9999px";
+      document.body.appendChild(ta);
+      ta.select();
+      ta.setSelectionRange(0, text.length);
+      try {
+        ok = document.execCommand("copy");
+      } catch (_) {
+        ok = false;
+      }
+      ta.remove();
+    }
     const prev = buttonEl.textContent;
-    buttonEl.textContent = "Copied!";
+    buttonEl.textContent = ok ? "Copied" : "Copy failed";
     setTimeout(() => {
       buttonEl.textContent = prev;
     }, 1500);
@@ -111,11 +160,16 @@
     el.resExpires.textContent = data.license.expires;
     el.resFingerprint.textContent = data.license.fingerprint;
     el.jsonPreview.textContent = JSON.stringify(data.license, null, 2);
-    el.resultCard.classList.remove("hidden");
+    el.resultSection.classList.remove("hidden");
+
+    el.lastIssuedName.textContent = data.filename;
+    el.lastIssuedCard.classList.remove("hidden");
   }
 
   function renderHistory(items) {
     el.historyBody.innerHTML = "";
+    el.ledgerCount.textContent = String(items.length);
+
     if (!items.length) {
       el.historyEmpty.classList.remove("hidden");
       return;
@@ -127,6 +181,7 @@
 
       const tdHolder = document.createElement("td");
       tdHolder.textContent = item.holder;
+      tdHolder.style.fontWeight = "500";
 
       const tdFp = document.createElement("td");
       tdFp.className = "mono";
@@ -139,24 +194,37 @@
 
       const tdCreated = document.createElement("td");
       tdCreated.className = "mono";
+      tdCreated.style.color = "var(--muted)";
       tdCreated.textContent = item.created_at.replace("T", " ").replace("+00:00", "");
 
       const tdActions = document.createElement("td");
-      tdActions.className = "actions";
+      tdActions.className = "col-actions";
+
+      const actionsWrap = document.createElement("div");
+      actionsWrap.className = "row-actions";
+
+      const inspectBtn = document.createElement("button");
+      inspectBtn.type = "button";
+      inspectBtn.className = "btn btn-ghost btn-sm";
+      inspectBtn.textContent = "Inspect";
+      inspectBtn.addEventListener("click", () => {
+        renderResult({ filename: item.filename, license: item.license });
+        openDrawer("inspect");
+      });
 
       const dlBtn = document.createElement("a");
       dlBtn.href = `/api/licenses/${item.id}/download`;
-      dlBtn.className = "btn btn-primary btn-sm";
-      dlBtn.textContent = "Download";
-      dlBtn.style.textDecoration = "none";
+      dlBtn.className = "btn btn-ghost btn-sm";
+      dlBtn.textContent = ".lic";
 
       const cpBtn = document.createElement("button");
       cpBtn.type = "button";
-      cpBtn.className = "btn btn-secondary btn-sm";
+      cpBtn.className = "btn btn-ghost btn-sm";
       cpBtn.textContent = "Copy";
       cpBtn.addEventListener("click", () => copyJson(item.license, cpBtn));
 
-      tdActions.append(dlBtn, cpBtn);
+      actionsWrap.append(inspectBtn, dlBtn, cpBtn);
+      tdActions.append(actionsWrap);
       tr.append(tdHolder, tdFp, tdExp, tdCreated, tdActions);
       el.historyBody.appendChild(tr);
     }
@@ -176,17 +244,43 @@
   async function init() {
     const res = await fetch("/api/status");
     const status = await res.json();
-    el.publicKeyHex.textContent = `${status.public_key_hex.slice(0, 16)}...`;
+
+    el.publicKeyHex.textContent = `${status.public_key_hex.slice(0, 24)}...`;
     el.publicKeyHex.title = status.public_key_hex;
+
     if (status.is_test_key) {
+      el.keyDot.classList.add("warn");
+      el.keyModeText.textContent = "RFC 8032 test key";
       el.testKeyBanner.classList.remove("hidden");
+    } else {
+      el.keyDot.classList.remove("warn");
+      el.keyModeText.textContent = "Production key";
     }
+
     historyEnabled = Boolean(status.history_enabled);
     if (historyEnabled) {
       el.historySection.classList.remove("hidden");
+      el.statelessNotice.classList.add("hidden");
       await loadHistory();
+    } else {
+      el.historySection.classList.add("hidden");
+      el.ledgerStatCard.classList.add("hidden");
+      el.searchInput.classList.add("hidden");
+      el.statelessNotice.classList.remove("hidden");
     }
   }
+
+  el.openDrawerBtn.addEventListener("click", () => openDrawer("issue"));
+  el.reopenDrawerBtn.addEventListener("click", () => openDrawer("inspect"));
+  el.closeDrawerBtn.addEventListener("click", closeDrawer);
+  el.drawerBackdrop.addEventListener("click", (e) => {
+    if (e.target === el.drawerBackdrop) closeDrawer();
+  });
+  window.addEventListener("keydown", (e) => {
+    if (e.key === "Escape" && !el.drawerBackdrop.classList.contains("hidden")) {
+      closeDrawer();
+    }
+  });
 
   document.querySelectorAll(".tab").forEach((btn) => {
     btn.addEventListener("click", () => {

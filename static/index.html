@@ -4,98 +4,172 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>IntegralStor License Portal</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/static/styles.css?v=2" />
 </head>
 <body>
-  <div class="container">
-    <header class="header">
-      <div>
-        <h1>IntegralStor License Portal</h1>
-        <p class="subtitle">Generate signed Ed25519 <code>.lic</code> files from NAS hardware fingerprints</p>
+  <div class="shell">
+    <aside class="rail">
+      <div class="rail-brand">
+        <h1>IntegralStor Licensing</h1>
+        <p class="rail-sub">Ed25519 NAS hardware license portal</p>
       </div>
-      <div class="key-badge" title="Active Ed25519 Public Key">
-        <span class="key-label">Public Key</span>
-        <code id="publicKeyHex">loading...</code>
+
+      <div class="rail-card">
+        <div class="rail-label">Signing key</div>
+        <div class="key-status">
+          <span id="keyDot" class="status-dot"></span>
+          <span id="keyModeText">Loading...</span>
+        </div>
+        <code id="publicKeyHex" class="mono key-hex" title="">loading...</code>
       </div>
-    </header>
 
-    <div id="testKeyBanner" class="banner banner-danger hidden" role="alert">
-      <strong>INSECURE TEST KEY ACTIVE:</strong>
-      Licenses are being signed with the public RFC 8032 test private key and can be forged.
-      Set <code>LICENSE_PRIVATE_KEY_HEX</code> or <code>LICENSE_PRIVATE_KEY_FILE</code> for production.
-    </div>
+      <div id="ledgerStatCard" class="rail-card">
+        <div class="rail-label">Issued licenses</div>
+        <div id="ledgerCount" class="stat-value">0</div>
+      </div>
 
-    <main class="grid">
-      <section class="card">
-        <h2>Issue New License</h2>
-        <form id="licenseForm" novalidate>
-          <div class="field">
-            <label for="holder">Holder / Customer Name</label>
-            <input
-              id="holder"
-              name="holder"
-              type="text"
-              placeholder="e.g. Acme Corp"
-              required
-              maxlength="200"
-            />
-          </div>
+      <div id="lastIssuedCard" class="rail-card rail-card-accent hidden">
+        <div class="rail-label">Last issued</div>
+        <div id="lastIssuedName" class="last-issued-name"></div>
+        <button type="button" id="reopenDrawerBtn" class="btn btn-ghost btn-sm">
+          Inspect artifact
+        </button>
+      </div>
+    </aside>
 
-          <div class="field">
-            <div class="label-row">
-              <label for="fingerprint">Hardware Fingerprint (SHA-256 Hex)</label>
-              <label for="fpFile" class="btn btn-secondary btn-sm file-btn">
-                Upload hardware.key
-              </label>
-              <input id="fpFile" type="file" accept=".key,.txt,text/plain" class="hidden" />
-            </div>
-            <input
-              id="fingerprint"
-              name="fingerprint"
-              type="text"
-              class="mono"
-              placeholder="Paste 64 hex chars or drop hardware.key here"
-              required
-              autocomplete="off"
-              spellcheck="false"
-            />
-            <div id="fpHint" class="hint">Paste the 64-character SHA-256 hex string or upload <code>hardware.key</code>.</div>
-          </div>
+    <main class="main">
+      <div id="testKeyBanner" class="banner banner-danger hidden" role="alert">
+        <strong>Insecure test key active:</strong>
+        Licenses are being signed with the public RFC 8032 test private key and can be forged.
+        Set <code>LICENSE_PRIVATE_KEY_HEX</code> or <code>LICENSE_PRIVATE_KEY_FILE</code> for production.
+      </div>
 
-          <div class="field">
-            <label>Expiry</label>
-            <div class="tabs" role="tablist">
-              <button type="button" class="tab active" data-mode="days">Duration (Days)</button>
-              <button type="button" class="tab" data-mode="expires">Explicit Date (UTC)</button>
-            </div>
+      <div class="toolbar">
+        <div class="toolbar-left">
+          <input
+            id="searchInput"
+            class="search-input"
+            type="search"
+            placeholder="Search issued licenses by holder or SHA-256..."
+            aria-label="Search issued licenses"
+          />
+        </div>
+        <button type="button" id="openDrawerBtn" class="btn btn-primary">
+          + Issue license
+        </button>
+      </div>
 
-            <div id="daysPanel" class="expiry-panel">
-              <div class="presets">
-                <button type="button" class="preset active" data-days="30">30 days</button>
-                <button type="button" class="preset" data-days="90">90 days</button>
-                <button type="button" class="preset" data-days="365">365 days</button>
-              </div>
-              <input id="days" name="days" type="number" value="30" step="1" />
-            </div>
-
-            <div id="expiresPanel" class="expiry-panel hidden">
-              <input id="expires" name="expires" type="datetime-local" />
-              <div class="hint">Interpreted as UTC (<code>+00:00</code>).</div>
-            </div>
-          </div>
-
-          <div id="formError" class="banner banner-danger hidden" role="alert"></div>
-
-          <button type="submit" id="submitBtn" class="btn btn-primary">
-            Generate License
-          </button>
-        </form>
+      <section id="historySection" class="table-box">
+        <table>
+          <thead>
+            <tr>
+              <th>Holder</th>
+              <th>Hardware fingerprint</th>
+              <th>Expires (UTC)</th>
+              <th>Issued (UTC)</th>
+              <th class="col-actions">Actions</th>
+            </tr>
+          </thead>
+          <tbody id="historyBody"></tbody>
+        </table>
+        <p id="historyEmpty" class="empty hidden">No licenses issued yet.</p>
       </section>
 
-      <section id="resultCard" class="card hidden">
-        <div class="result-header">
-          <h2>Generated License</h2>
-          <span id="resultFilename" class="filename-pill"></span>
+      <section id="statelessNotice" class="empty-panel hidden">
+        <p>License history is disabled (stateless mode). Use <strong>+ Issue license</strong> to generate and download <code>.lic</code> files.</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="drawerBackdrop" class="drawer-backdrop hidden">
+    <div
+      class="drawer"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="drawerTitle"
+    >
+      <div class="drawer-head">
+        <h2 id="drawerTitle">Issue new .lic</h2>
+        <button type="button" id="closeDrawerBtn" class="btn btn-ghost btn-sm">
+          Close
+        </button>
+      </div>
+
+      <form id="licenseForm" class="drawer-form" novalidate>
+        <div class="field">
+          <label for="holder">Holder / customer name</label>
+          <input
+            id="holder"
+            name="holder"
+            type="text"
+            placeholder="e.g. Acme Corp"
+            required
+            maxlength="200"
+          />
+        </div>
+
+        <div class="field">
+          <div class="label-row">
+            <label for="fingerprint">Hardware fingerprint (SHA-256 hex)</label>
+            <label for="fpFile" class="btn btn-ghost btn-sm file-btn">
+              Upload hardware.key
+            </label>
+            <input id="fpFile" type="file" accept=".key,.txt,text/plain" class="hidden" />
+          </div>
+          <input
+            id="fingerprint"
+            name="fingerprint"
+            type="text"
+            class="mono"
+            placeholder="Paste 64 hex chars or drop hardware.key here"
+            required
+            autocomplete="off"
+            spellcheck="false"
+          />
+          <div id="fpHint" class="hint">
+            Paste the 64-character SHA-256 hex string or upload <code>hardware.key</code>.
+          </div>
+        </div>
+
+        <div class="field">
+          <label>Expiry</label>
+          <div class="tabs" role="tablist">
+            <button type="button" class="tab active" data-mode="days">Duration (days)</button>
+            <button type="button" class="tab" data-mode="expires">Explicit date (UTC)</button>
+          </div>
+
+          <div id="daysPanel" class="expiry-panel">
+            <div class="presets">
+              <button type="button" class="preset" data-days="30">30 days</button>
+              <button type="button" class="preset active" data-days="90">90 days</button>
+              <button type="button" class="preset" data-days="365">365 days</button>
+            </div>
+            <input id="days" name="days" type="number" value="90" step="1" />
+          </div>
+
+          <div id="expiresPanel" class="expiry-panel hidden">
+            <input id="expires" name="expires" type="datetime-local" />
+            <div class="hint">Interpreted as UTC (<code>+00:00</code>).</div>
+          </div>
+        </div>
+
+        <div id="formError" class="banner banner-danger hidden" role="alert"></div>
+
+        <button type="submit" id="submitBtn" class="btn btn-primary btn-full">
+          Sign &amp; issue .lic
+        </button>
+      </form>
+
+      <section id="resultSection" class="result-section hidden">
+        <div class="result-head">
+          <span class="result-badge">Signed artifact</span>
+          <span id="resultFilename" class="mono result-filename"></span>
         </div>
 
         <dl class="meta-list">
@@ -108,40 +182,12 @@
 
         <div class="actions">
           <button type="button" id="downloadBtn" class="btn btn-primary">Download .lic</button>
-          <button type="button" id="copyBtn" class="btn btn-secondary">Copy JSON</button>
+          <button type="button" id="copyBtn" class="btn btn-ghost">Copy JSON</button>
         </div>
       </section>
-    </main>
-
-    <section id="historySection" class="card history-card hidden">
-      <div class="history-header">
-        <h2>Issued Licenses</h2>
-        <input
-          id="searchInput"
-          type="search"
-          placeholder="Search holder or fingerprint..."
-          aria-label="Search issued licenses"
-        />
-      </div>
-
-      <div class="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Holder</th>
-              <th>Fingerprint</th>
-              <th>Expires</th>
-              <th>Issued (UTC)</th>
-              <th>Actions</th>
-            </tr>
-          </thead>
-          <tbody id="historyBody"></tbody>
-        </table>
-        <p id="historyEmpty" class="empty hidden">No licenses issued yet.</p>
-      </div>
-    </section>
+    </div>
   </div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>
